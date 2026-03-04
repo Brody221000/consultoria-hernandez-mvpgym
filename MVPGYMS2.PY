@@ -14,6 +14,8 @@ import hashlib
 import glob
 import json
 import threading
+import webbrowser
+import urllib.parse
 
 # Imports para generación de PDFs
 from reportlab.lib.pagesizes import LETTER
@@ -24,13 +26,19 @@ from reportlab.lib.utils import ImageReader
 # Import para GUI CustomTkinter
 try:
     import customtkinter as ctk
-    from tkinter import messagebox
+    from tkinter import messagebox, Canvas
+    from PIL import Image, ImageTk, ImageEnhance
     GUI_DISPONIBLE = True
 except ImportError:
     GUI_DISPONIBLE = False
 
-# Agregar src al path y hacer imports necesarios
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+# Configuración de ruta base para portabilidad
+# Detectar si está ejecutándose como .exe (PyInstaller) o como script normal
+if getattr(sys, 'frozen', False):
+    BASE_DIR = os.path.dirname(sys.executable)
+else:
+    BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+
 from src.gestor_bd import GestorClientesBD
 from src.alimentos_base import ALIMENTOS_BASE, LIMITES_ALIMENTOS, CATEGORIAS, REGLAS_PENALIZACION, ROTACIONES, EQUIVALENCIAS_PRACTICAS
 from src.gestor_rotacion import GestorRotacionAlimentos
@@ -270,8 +278,19 @@ EXPLICACION_OBJETIVOS = {
 # ============================================================================
 # CONFIGURACIÓN DE RUTAS PARA PDF
 # ============================================================================
-RUTA_LOGO = r"C:\Users\Joker\OneDrive\Escritorio\Consultoria Proyecto_backup\consultoria-hernandez-mvpgym\assets\logo.png"
-CARPETA_SALIDA = r"C:\Users\Joker\OneDrive\Escritorio\PDF MVPGYMS"
+# Logo desde BASE_DIR (dentro del ejecutable o carpeta del script)
+RUTA_LOGO = os.path.join(BASE_DIR, "assets", "logo.png")
+
+# Carpeta de documentos del usuario
+DOCUMENTOS_DIR = os.path.join(os.path.expanduser("~"), "Documents")
+
+# Carpeta principal para PDFs: Documentos/Metodo_Base_Planes
+CARPETA_PRINCIPAL = os.path.join(DOCUMENTOS_DIR, "Metodo_Base_Planes")
+os.makedirs(CARPETA_PRINCIPAL, exist_ok=True)
+
+def limpiar_nombre(nombre: str) -> str:
+    """Limpia el nombre del cliente para usarlo como nombre de carpeta válido en Windows."""
+    return re.sub(r'[<>:"/\\|?*]', '', nombre).replace(" ", "_")
 
 # ============================================================================
 # GENERADOR DE PDF PROFESIONAL (con recomendaciones y legal)
@@ -283,43 +302,59 @@ class GeneradorPDFProfesional:
         self.ruta_logo = ruta_logo
         self.width, self.height = LETTER
 
-    def _dibujar_header(self, c, cliente):
-        """Encabezado con logo y datos"""
-        # 1. LOGO
+    def _dibujar_logo(self, c):
+        """Dibuja el logo en la parte superior derecha"""
         if os.path.exists(self.ruta_logo):
             try:
-                logo_width = 100
-                logo_height = 100
-                x_pos = self.width - 120
-                y_pos = self.height - 110
-                c.drawImage(self.ruta_logo, x_pos, y_pos, width=logo_width, height=logo_height, mask='auto', preserveAspectRatio=True)
-            except Exception:
-                pass
+                logo = ImageReader(self.ruta_logo)
 
-        # 2. TÍTULOS
+                ancho_logo = 120
+                alto_logo = 70
+
+                # Posición superior derecha con margen
+                x = self.width - ancho_logo - 40
+                y = self.height - 80
+
+                c.drawImage(
+                    logo,
+                    x,
+                    y,
+                    width=ancho_logo,
+                    height=alto_logo,
+                    preserveAspectRatio=True,
+                    mask='auto'
+                )
+            except Exception as e:
+                print(f"Error al cargar logo: {e}")
+        else:
+            print(f"Logo no encontrado en: {self.ruta_logo}")
+
+    def _dibujar_header(self, c, cliente):
+        """Encabezado con datos del cliente (título a la izquierda, logo a la derecha)"""
+        # TÍTULOS (alineados a la izquierda)
         c.setFillColor(colors.black)
         c.setFont("Helvetica-Bold", 18)
-        c.drawString(50, self.height - 50, "PLAN NUTRICIONAL")
+        c.drawString(50, self.height - 60, "PLAN NUTRICIONAL")
         
         c.setFillColor(colors.darkred)
         c.setFont("Helvetica-Bold", 12)
-        c.drawString(50, self.height - 65, "FITNESS GYM REAL DEL VALLE")
+        c.drawString(50, self.height - 78, "FITNESS GYM REAL DEL VALLE")
 
-        # 3. DATOS CLIENTE
+        # DATOS CLIENTE
         c.setFillColor(colors.lightgrey)
-        c.rect(40, self.height - 135, 400, 60, fill=1, stroke=0)
+        c.rect(40, self.height - 150, 400, 60, fill=1, stroke=0)
         
         c.setFillColor(colors.black)
         c.setFont("Helvetica-Bold", 10)
-        c.drawString(50, self.height - 95, f"CLIENTE: {cliente.nombre.upper()}")
+        c.drawString(50, self.height - 110, f"CLIENTE: {cliente.nombre.upper()}")
         
         c.setFont("Helvetica", 10)
-        c.drawString(50, self.height - 110, f"Edad: {cliente.edad} | Peso: {cliente.peso_kg}kg | Altura: {cliente.estatura_cm}cm")
-        c.drawString(50, self.height - 125, f"Objetivo: {cliente.objetivo.upper()} | Nivel: {cliente.nivel_actividad.capitalize()}")
+        c.drawString(50, self.height - 125, f"Edad: {cliente.edad} | Peso: {cliente.peso_kg}kg | Altura: {cliente.estatura_cm}cm")
+        c.drawString(50, self.height - 140, f"Objetivo: {cliente.objetivo.upper()} | Nivel: {cliente.nivel_actividad.capitalize()}")
 
         c.setStrokeColor(colors.black)
         c.setLineWidth(1)
-        c.line(40, self.height - 145, self.width - 40, self.height - 145)
+        c.line(40, self.height - 160, self.width - 40, self.height - 160)
 
     def _dibujar_recomendaciones(self, c, y_inicial):
         """Dibuja la sección de recomendaciones básicas"""
@@ -347,30 +382,54 @@ class GeneradorPDFProfesional:
         return y
 
     def _dibujar_disclaimer(self, c):
-        """Disclaimer legal al pie de página"""
-        c.setFillColor(colors.gray)
-        c.setFont("Helvetica", 6)
-        
+        """Disclaimer legal profesional y legible"""
+
+        c.setFillColor(colors.black)  # Negro en lugar de gris
+        c.setFont("Helvetica", 9)
+
         texto_legal = (
             "AVISO LEGAL: Este plan es una guia nutricional basada en algoritmos para poblacion general sana. "
             "No sustituye el diagnostico, consejo ni tratamiento de un medico o nutricionista clinico. "
             "El usuario asume la responsabilidad de su uso y debe suspenderlo si presenta malestar."
         )
-        
-        c.drawCentredString(self.width / 2, 20, texto_legal)
-        
+
+        max_width = self.width - 100
+        palabras = texto_legal.split(" ")
+        lineas = []
+        linea_actual = ""
+
+        for palabra in palabras:
+            prueba = linea_actual + palabra + " "
+            if c.stringWidth(prueba, "Helvetica", 9) < max_width:
+                linea_actual = prueba
+            else:
+                lineas.append(linea_actual.strip())
+                linea_actual = palabra + " "
+
+        if linea_actual:
+            lineas.append(linea_actual.strip())
+
+        y = 65  # Más arriba, mejor centrado visual
+
+        for linea in lineas:
+            c.drawCentredString(self.width / 2, y, linea)
+            y -= 13
+
         c.setFont("Helvetica-Oblique", 8)
-        c.drawRightString(self.width - 50, 35, "Pagina 1")
+        c.drawRightString(self.width - 50, 40, "Pagina 1")
 
     def generar(self, cliente, plan):
         try:
             c = canvas.Canvas(self.ruta_salida, pagesize=LETTER)
             
+            # Logo en la parte superior derecha
+            self._dibujar_logo(c)
+            
             # Header fijo
             self._dibujar_header(c, cliente)
 
             # --- CUERPO DEL PLAN ---
-            y = self.height - 170
+            y = self.height - 185
             
             c.setFillColor(colors.black)
             c.setFont("Helvetica-Bold", 14)
@@ -413,8 +472,9 @@ class GeneradorPDFProfesional:
             # --- AGREGAR RECOMENDACIONES ---
             if y < 150: 
                 c.showPage()
+                self._dibujar_logo(c)
                 self._dibujar_header(c, cliente)
-                y = self.height - 170
+                y = self.height - 185
             
             y -= 10
             c.setStrokeColor(colors.lightgrey)
@@ -829,6 +889,7 @@ class ClienteEvaluacion:
     
     # Datos básicos del cliente (REQUERIDOS)
     nombre: str | None = None
+    telefono: str | None = None
     edad: int | None = None
     peso_kg: float | None = None
     estatura_cm: float | None = None
@@ -3986,19 +4047,28 @@ class ProcesadorEvaluacion:
         # 🆕 GENERAR PDF
         print("\n📄 PDF: Generando...")
         
-        # Crear carpeta de salida si no existe
-        if not os.path.exists(CARPETA_SALIDA):
-            os.makedirs(CARPETA_SALIDA)
+        # Crear carpeta del cliente dentro de CARPETA_PRINCIPAL
+        nombre_limpio = limpiar_nombre(cliente.nombre)
+        carpeta_cliente = os.path.join(CARPETA_PRINCIPAL, nombre_limpio)
+        os.makedirs(carpeta_cliente, exist_ok=True)
         
         # Versionar por timestamp para múltiples planes del mismo cliente
         from datetime import datetime as dt
         timestamp = dt.now().strftime("%Y%m%d_%H%M%S")
-        nombre_pdf = f"plan_{cliente.id_cliente}_{timestamp}.pdf"
-        ruta_pdf_completa = os.path.join(CARPETA_SALIDA, nombre_pdf)
+        nombre_pdf = f"plan_{timestamp}.pdf"
+        ruta_pdf_completa = os.path.join(carpeta_cliente, nombre_pdf)
         
         generador_pdf = GeneradorPDFProfesional(ruta_pdf_completa)
         ruta_pdf = generador_pdf.generar(cliente, plan)
         print(f"      OK {ruta_pdf}")
+        
+        # Abrir PDF automáticamente
+        if ruta_pdf:
+            try:
+                os.startfile(ruta_pdf)
+                print("      PDF abierto automaticamente")
+            except Exception as e:
+                print(f"      No se pudo abrir el PDF: {e}")
         
         # 🆕 GENERAR JSON
         print("\n📊 JSON: Generando...")
@@ -4176,14 +4246,15 @@ def ejecutar_demo_gym():
         # 7. GeneradorPDFProfesional.generar
         print("  [7] Ejecutando GeneradorPDFProfesional.generar...")
         
-        # Crear carpeta de salida si no existe
-        if not os.path.exists(CARPETA_SALIDA):
-            os.makedirs(CARPETA_SALIDA)
+        # Crear carpeta del cliente dentro de CARPETA_PRINCIPAL
+        nombre_limpio = limpiar_nombre(cliente.nombre)
+        carpeta_cliente = os.path.join(CARPETA_PRINCIPAL, nombre_limpio)
+        os.makedirs(carpeta_cliente, exist_ok=True)
         
         from datetime import datetime as dt
         timestamp = dt.now().strftime("%Y%m%d_%H%M%S")
-        nombre_pdf = f"demo_{cliente.id_cliente}_{timestamp}.pdf"
-        ruta_pdf_completa = os.path.join(CARPETA_SALIDA, nombre_pdf)
+        nombre_pdf = f"demo_{timestamp}.pdf"
+        ruta_pdf_completa = os.path.join(carpeta_cliente, nombre_pdf)
         
         generador_pdf = GeneradorPDFProfesional(ruta_pdf_completa)
         ruta_pdf = generador_pdf.generar(cliente, plan)
@@ -4233,98 +4304,303 @@ def ejecutar_demo_gym():
 class GymApp(ctk.CTk):
     """Aplicacion principal con CustomTkinter en modo oscuro."""
     
+    # Colores del tema gym sobrio
+    COLOR_FONDO = "#1C1C1C"
+    COLOR_ROJO_OSCURO = "#8B0000"
+    COLOR_ROJO_HOVER = "#A00000"
+    COLOR_AMARILLO_MOSTAZA = "#D4AF37"
+    COLOR_AMARILLO_HOVER = "#C9A227"
+    COLOR_TEXTO = "#FFFFFF"
+    COLOR_TEXTO_SECUNDARIO = "#B0B0B0"
+    COLOR_FRAME = "#2A2A2A"
+    COLOR_ENTRY = "#333333"
+    COLOR_BORDE = "#8B0000"
+    
     def __init__(self):
         super().__init__()
 
         # Configuracion de la ventana principal
-        self.title("MVP GYMS - Generador de Planes Nutricionales")
-        self.geometry("750x700")
+        self.title("Metodo Base - Generador de Planes Nutricionales")
+        self.geometry("750x800")
         self.resizable(False, False)
+        self.configure(fg_color=self.COLOR_FONDO)
 
         # Configurar apariencia
         ctk.set_appearance_mode("Dark")
-        ctk.set_default_color_theme("blue")
-
-        # Titulo Principal
-        self.lbl_titulo = ctk.CTkLabel(self, text="MVP GYMS", font=ctk.CTkFont(size=28, weight="bold"))
-        self.lbl_titulo.pack(pady=(20, 5))
         
-        self.lbl_subtitulo = ctk.CTkLabel(self, text="Sistema de Planes Nutricionales Profesionales", text_color="gray")
-        self.lbl_subtitulo.pack(pady=(0, 20))
+        # Crear canvas para fondo con watermark
+        self.canvas_fondo = Canvas(self, bg=self.COLOR_FONDO, highlightthickness=0)
+        self.canvas_fondo.place(relx=0, rely=0, relwidth=1, relheight=1)
+        
+        # Cargar y mostrar watermark del logo
+        self._crear_watermark()
+        
+        # Frame principal sobre el canvas
+        self.frame_principal = ctk.CTkFrame(self, fg_color="transparent")
+        self.frame_principal.place(relx=0, rely=0, relwidth=1, relheight=1)
+
+        # Titulo Principal - "Metodo Base"
+        try:
+            fuente_titulo = ctk.CTkFont(family="Montserrat", size=32, weight="bold")
+            fuente_subtitulo = ctk.CTkFont(family="Montserrat", size=14)
+        except:
+            fuente_titulo = ctk.CTkFont(family="Segoe UI", size=32, weight="bold")
+            fuente_subtitulo = ctk.CTkFont(family="Segoe UI", size=14)
+        
+        self.lbl_titulo = ctk.CTkLabel(
+            self.frame_principal, 
+            text="Metodo Base", 
+            font=fuente_titulo,
+            text_color=self.COLOR_TEXTO
+        )
+        self.lbl_titulo.pack(pady=(30, 5))
+        
+        self.lbl_subtitulo = ctk.CTkLabel(
+            self.frame_principal, 
+            text="By Consultoria Hernandez", 
+            font=fuente_subtitulo,
+            text_color=self.COLOR_TEXTO_SECUNDARIO
+        )
+        self.lbl_subtitulo.pack(pady=(0, 25))
 
         # Frame contenedor del formulario
-        self.frame_form = ctk.CTkFrame(self)
-        self.frame_form.pack(pady=10, padx=30, fill="both", expand=True)
+        self.frame_form = ctk.CTkFrame(
+            self.frame_principal, 
+            fg_color=self.COLOR_FRAME,
+            border_color=self.COLOR_BORDE,
+            border_width=1,
+            corner_radius=15
+        )
+        self.frame_form.pack(pady=10, padx=40, fill="both", expand=True)
 
         # --- CAMPOS DEL FORMULARIO ---
         
         # 1. Nombre
-        self._crear_campo("Nombre Completo:", 0)
-        self.entry_nombre = ctk.CTkEntry(self.frame_form, placeholder_text="Ej: Oscar Hernandez", width=300)
-        self.entry_nombre.grid(row=0, column=1, padx=10, pady=10, sticky="ew")
+        self._crear_campo("NOMBRE COMPLETO:", 0)
+        self.entry_nombre = ctk.CTkEntry(
+            self.frame_form, 
+            placeholder_text="Ej: Oscar Hernandez", 
+            width=300,
+            fg_color=self.COLOR_ENTRY,
+            border_color=self.COLOR_BORDE,
+            corner_radius=8
+        )
+        self.entry_nombre.grid(row=0, column=1, padx=15, pady=12, sticky="ew")
 
-        # 2. Edad
-        self._crear_campo("Edad (anos):", 1)
-        self.entry_edad = ctk.CTkEntry(self.frame_form, placeholder_text="Ej: 25", width=300)
-        self.entry_edad.grid(row=1, column=1, padx=10, pady=10, sticky="ew")
+        # 2. Telefono
+        self._crear_campo("TELEFONO:", 1)
+        self.entry_telefono = ctk.CTkEntry(
+            self.frame_form, 
+            placeholder_text="Ej: 5213312345678", 
+            width=300,
+            fg_color=self.COLOR_ENTRY,
+            border_color=self.COLOR_BORDE,
+            corner_radius=8
+        )
+        self.entry_telefono.grid(row=1, column=1, padx=15, pady=12, sticky="ew")
 
-        # 3. Peso
-        self._crear_campo("Peso (kg):", 2)
-        self.entry_peso = ctk.CTkEntry(self.frame_form, placeholder_text="Ej: 80.5", width=300)
-        self.entry_peso.grid(row=2, column=1, padx=10, pady=10, sticky="ew")
+        # 3. Edad
+        self._crear_campo("EDAD:", 2)
+        self.entry_edad = ctk.CTkEntry(
+            self.frame_form, 
+            placeholder_text="Ej: 25", 
+            width=300,
+            fg_color=self.COLOR_ENTRY,
+            border_color=self.COLOR_BORDE,
+            corner_radius=8
+        )
+        self.entry_edad.grid(row=2, column=1, padx=15, pady=12, sticky="ew")
 
-        # 4. Estatura
-        self._crear_campo("Estatura (cm):", 3)
-        self.entry_estatura = ctk.CTkEntry(self.frame_form, placeholder_text="Ej: 175", width=300)
-        self.entry_estatura.grid(row=3, column=1, padx=10, pady=10, sticky="ew")
+        # 4. Peso
+        self._crear_campo("PESO (kg):", 3)
+        self.entry_peso = ctk.CTkEntry(
+            self.frame_form, 
+            placeholder_text="Ej: 80.5", 
+            width=300,
+            fg_color=self.COLOR_ENTRY,
+            border_color=self.COLOR_BORDE,
+            corner_radius=8
+        )
+        self.entry_peso.grid(row=3, column=1, padx=15, pady=12, sticky="ew")
 
-        # 5. Grasa Corporal
-        self._crear_campo("Grasa Corporal (%):", 4)
-        self.entry_grasa = ctk.CTkEntry(self.frame_form, placeholder_text="Ej: 18", width=300)
-        self.entry_grasa.grid(row=4, column=1, padx=10, pady=10, sticky="ew")
+        # 5. Estatura
+        self._crear_campo("ESTATURA (cm):", 4)
+        self.entry_estatura = ctk.CTkEntry(
+            self.frame_form, 
+            placeholder_text="Ej: 175", 
+            width=300,
+            fg_color=self.COLOR_ENTRY,
+            border_color=self.COLOR_BORDE,
+            corner_radius=8
+        )
+        self.entry_estatura.grid(row=4, column=1, padx=15, pady=12, sticky="ew")
 
-        # 6. Nivel de Actividad
-        self._crear_campo("Nivel de Actividad:", 5)
-        self.combo_actividad = ctk.CTkComboBox(self.frame_form, values=list(NIVELES_ACTIVIDAD), width=300)
-        self.combo_actividad.grid(row=5, column=1, padx=10, pady=10, sticky="ew")
+        # 6. Grasa Corporal
+        self._crear_campo("GRASA CORPORAL (%):", 5)
+        self.entry_grasa = ctk.CTkEntry(
+            self.frame_form, 
+            placeholder_text="Ej: 18", 
+            width=300,
+            fg_color=self.COLOR_ENTRY,
+            border_color=self.COLOR_BORDE,
+            corner_radius=8
+        )
+        self.entry_grasa.grid(row=5, column=1, padx=15, pady=12, sticky="ew")
+
+        # 7. Nivel de Actividad (readonly)
+        self._crear_campo("NIVEL DE ACTIVIDAD:", 6)
+        self.combo_actividad = ctk.CTkComboBox(
+            self.frame_form, 
+            values=list(NIVELES_ACTIVIDAD), 
+            width=300,
+            state="readonly",
+            fg_color=self.COLOR_ENTRY,
+            border_color=self.COLOR_BORDE,
+            button_color=self.COLOR_ROJO_OSCURO,
+            button_hover_color=self.COLOR_ROJO_HOVER,
+            dropdown_fg_color=self.COLOR_FRAME,
+            corner_radius=8
+        )
+        self.combo_actividad.grid(row=6, column=1, padx=15, pady=12, sticky="ew")
         self.combo_actividad.set("moderada")
 
-        # 7. Objetivo
-        self._crear_campo("Objetivo:", 6)
-        self.combo_objetivo = ctk.CTkComboBox(self.frame_form, values=list(OBJETIVOS_VALIDOS), width=300)
-        self.combo_objetivo.grid(row=6, column=1, padx=10, pady=10, sticky="ew")
+        # 8. Objetivo (readonly)
+        self._crear_campo("OBJETIVO:", 7)
+        self.combo_objetivo = ctk.CTkComboBox(
+            self.frame_form, 
+            values=list(OBJETIVOS_VALIDOS), 
+            width=300,
+            state="readonly",
+            fg_color=self.COLOR_ENTRY,
+            border_color=self.COLOR_BORDE,
+            button_color=self.COLOR_ROJO_OSCURO,
+            button_hover_color=self.COLOR_ROJO_HOVER,
+            dropdown_fg_color=self.COLOR_FRAME,
+            corner_radius=8
+        )
+        self.combo_objetivo.grid(row=7, column=1, padx=15, pady=12, sticky="ew")
         self.combo_objetivo.set("mantenimiento")
 
         # Configurar columnas del grid
         self.frame_form.grid_columnconfigure(1, weight=1)
 
-        # --- BOTONES Y LOG ---
+        # --- BOTONES ---
         
+        # Boton principal - ROJO OSCURO
         self.btn_procesar = ctk.CTkButton(
-            self, 
+            self.frame_principal, 
             text="GENERAR PLAN & PDF", 
             command=self._on_procesar_click, 
-            height=50, 
-            font=ctk.CTkFont(size=16, weight="bold")
+            height=55, 
+            font=ctk.CTkFont(size=18, weight="bold"),
+            fg_color=self.COLOR_ROJO_OSCURO,
+            hover_color=self.COLOR_ROJO_HOVER,
+            border_color=self.COLOR_ROJO_OSCURO,
+            border_width=2,
+            corner_radius=12
         )
-        self.btn_procesar.pack(pady=20, padx=40, fill="x")
+        self.btn_procesar.pack(pady=(25, 12), padx=50, fill="x")
+        
+        # Boton WhatsApp - AMARILLO MOSTAZA
+        self.btn_whatsapp = ctk.CTkButton(
+            self.frame_principal,
+            text="ENVIAR POR WHATSAPP",
+            command=self.enviar_por_whatsapp,
+            state="disabled",
+            height=45,
+            font=ctk.CTkFont(size=14, weight="bold"),
+            fg_color=self.COLOR_AMARILLO_MOSTAZA,
+            hover_color=self.COLOR_AMARILLO_HOVER,
+            text_color="#1C1C1C",
+            border_color=self.COLOR_AMARILLO_MOSTAZA,
+            border_width=2,
+            corner_radius=10
+        )
+        self.btn_whatsapp.pack(pady=(0, 20), padx=70, fill="x")
 
-        self.lbl_status = ctk.CTkLabel(self, text="Registro de Operaciones:", anchor="w", font=ctk.CTkFont(weight="bold"))
-        self.lbl_status.pack(padx=30, pady=(10, 0), fill="x")
+        # Log de operaciones
+        self.lbl_status = ctk.CTkLabel(
+            self.frame_principal, 
+            text="Registro de Operaciones:", 
+            anchor="w", 
+            font=ctk.CTkFont(weight="bold"),
+            text_color=self.COLOR_TEXTO
+        )
+        self.lbl_status.pack(padx=40, pady=(10, 0), fill="x")
 
-        self.textbox_log = ctk.CTkTextbox(self, height=120)
-        self.textbox_log.pack(padx=30, pady=(5, 10), fill="x")
+        self.textbox_log = ctk.CTkTextbox(
+            self.frame_principal, 
+            height=100,
+            fg_color=self.COLOR_ENTRY,
+            border_color=self.COLOR_BORDE,
+            border_width=1,
+            corner_radius=8
+        )
+        self.textbox_log.pack(padx=40, pady=(5, 10), fill="x")
         
         # Boton abrir PDF
-        self.btn_abrir_pdf = ctk.CTkButton(self, text="Abrir Ultimo PDF", state="disabled", command=self._abrir_pdf)
+        self.btn_abrir_pdf = ctk.CTkButton(
+            self.frame_principal, 
+            text="Abrir Ultimo PDF", 
+            state="disabled", 
+            command=self._abrir_pdf,
+            fg_color=self.COLOR_FRAME,
+            hover_color="#3A3A3A",
+            border_color=self.COLOR_BORDE,
+            border_width=1,
+            corner_radius=8
+        )
         self.btn_abrir_pdf.pack(pady=(0, 20))
         
         self.ultimo_pdf = None
+        self.ultima_ruta_pdf = None
         self._log("Sistema listo. Esperando datos...")
 
+    def _crear_watermark(self):
+        """Crea el fondo con logo difuminado como marca de agua."""
+        try:
+            if os.path.exists(RUTA_LOGO):
+                # Cargar imagen
+                logo_img = Image.open(RUTA_LOGO)
+                
+                # Redimensionar logo para que sea grande pero no excesivo
+                logo_size = 350
+                logo_img = logo_img.resize((logo_size, logo_size), Image.Resampling.LANCZOS)
+                
+                # Convertir a RGBA si no lo es
+                if logo_img.mode != 'RGBA':
+                    logo_img = logo_img.convert('RGBA')
+                
+                # Reducir opacidad significativamente (marca de agua tenue)
+                alpha = logo_img.split()[3]
+                alpha = ImageEnhance.Brightness(alpha).enhance(0.08)  # Muy tenue
+                logo_img.putalpha(alpha)
+                
+                # Crear imagen de fondo del tamano de la ventana
+                bg_width, bg_height = 750, 800
+                bg_image = Image.new('RGBA', (bg_width, bg_height), self.COLOR_FONDO + 'FF')
+                
+                # Centrar logo
+                x = (bg_width - logo_size) // 2
+                y = (bg_height - logo_size) // 2
+                bg_image.paste(logo_img, (x, y), logo_img)
+                
+                # Convertir a PhotoImage
+                self.watermark_photo = ImageTk.PhotoImage(bg_image)
+                self.canvas_fondo.create_image(0, 0, anchor="nw", image=self.watermark_photo)
+        except Exception as e:
+            # Si falla la carga del watermark, continuar sin el
+            pass
+
     def _crear_campo(self, texto, fila):
-        label = ctk.CTkLabel(self.frame_form, text=texto, anchor="w")
-        label.grid(row=fila, column=0, padx=10, pady=10, sticky="w")
+        label = ctk.CTkLabel(
+            self.frame_form, 
+            text=texto, 
+            anchor="w",
+            font=ctk.CTkFont(weight="bold"),
+            text_color=self.COLOR_TEXTO
+        )
+        label.grid(row=fila, column=0, padx=15, pady=12, sticky="w")
 
     def _log(self, mensaje):
         timestamp = datetime.now().strftime("%H:%M:%S")
@@ -4346,6 +4622,14 @@ class GymApp(ctk.CTk):
             nombre = self.entry_nombre.get().strip()
             if not nombre:
                 raise ValueError("El nombre es obligatorio")
+            
+            telefono = self.entry_telefono.get().strip()
+            if telefono:
+                # Validar que solo contenga números
+                if not telefono.isdigit():
+                    raise ValueError("Telefono invalido: solo numeros, sin espacios ni simbolos")
+                if len(telefono) < 10:
+                    raise ValueError("Telefono invalido: debe tener al menos 10 digitos")
             
             edad = int(self.entry_edad.get())
             if edad < 1:
@@ -4369,6 +4653,7 @@ class GymApp(ctk.CTk):
             # 2. Crear Objeto Cliente
             cliente = ClienteEvaluacion(
                 nombre=nombre,
+                telefono=telefono if telefono else None,
                 edad=edad,
                 peso_kg=peso,
                 estatura_cm=estatura,
@@ -4392,21 +4677,30 @@ class GymApp(ctk.CTk):
             self._log("Plan nutricional estructurado correctamente.")
 
             # 5. Generar PDF
-            if not os.path.exists(CARPETA_SALIDA):
-                os.makedirs(CARPETA_SALIDA)
+            nombre_limpio = limpiar_nombre(cliente.nombre)
+            carpeta_cliente = os.path.join(CARPETA_PRINCIPAL, nombre_limpio)
+            os.makedirs(carpeta_cliente, exist_ok=True)
             
             timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-            nombre_pdf = f"plan_{cliente.nombre.replace(' ', '_')}_{timestamp}.pdf"
-            ruta_pdf = os.path.join(CARPETA_SALIDA, nombre_pdf)
+            nombre_pdf = f"plan_{timestamp}.pdf"
+            ruta_pdf = os.path.join(carpeta_cliente, nombre_pdf)
             
             generador = GeneradorPDFProfesional(ruta_salida=ruta_pdf)
             ruta_final = generador.generar(cliente, plan)
             
             if ruta_final:
                 self._log(f"PDF generado: {nombre_pdf}")
-                self._log(f"Ubicacion: {CARPETA_SALIDA}")
+                self._log(f"Ubicacion: {carpeta_cliente}")
                 self.ultimo_pdf = ruta_final
+                self.ultima_ruta_pdf = ruta_final
                 self.after(0, lambda: self.btn_abrir_pdf.configure(state="normal"))
+                self.after(0, lambda: self.btn_whatsapp.configure(state="normal"))
+                # Abrir PDF automáticamente
+                try:
+                    os.startfile(ruta_final)
+                    self._log("PDF abierto automaticamente")
+                except Exception as e:
+                    self._log(f"No se pudo abrir el PDF: {e}")
                 messagebox.showinfo("Exito", f"Plan generado correctamente.\n\nArchivo: {nombre_pdf}")
             else:
                 self._log("ERROR: No se pudo generar el PDF")
@@ -4429,6 +4723,43 @@ class GymApp(ctk.CTk):
             os.startfile(self.ultimo_pdf)
         else:
             messagebox.showwarning("Aviso", "No hay PDF disponible para abrir.")
+
+    def enviar_por_whatsapp(self):
+        """Abre WhatsApp Web con mensaje predefinido para el cliente."""
+        if not self.ultima_ruta_pdf:
+            messagebox.showerror("Error", "Primero debes generar el plan.")
+            return
+
+        telefono = self.entry_telefono.get().strip()
+
+        if not telefono.isdigit():
+            messagebox.showerror("Error", "Teléfono inválido.")
+            return
+
+        if not telefono.startswith("52"):
+            messagebox.showerror("Error", "El número debe iniciar con 52 (México).")
+            return
+
+        nombre = self.entry_nombre.get().strip()
+
+        mensaje = (
+            f"Hola {nombre}, 👋\n\n"
+            "Tu plan personalizado Método Base ya está listo.\n\n"
+            "Adjunto encontrarás tu estructura nutricional profesional.\n\n"
+            "Cualquier duda consulta directamente con tu entrenador.\n\n"
+            "Método Base\n"
+            "Consultoría Hernández"
+        )
+
+        mensaje_codificado = urllib.parse.quote(mensaje)
+        url = f"https://wa.me/{telefono}?text={mensaje_codificado}"
+
+        webbrowser.open(url)
+        
+        messagebox.showinfo(
+            "WhatsApp",
+            "WhatsApp Web abierto. Adjunta el PDF manualmente y envía."
+        )
 
 
 if __name__ == "__main__":
@@ -4542,11 +4873,12 @@ if __name__ == "__main__":
         cliente = MotorNutricional.calcular_motor(cliente)
         plan = ConstructorPlanNuevo.construir(cliente, plan_numero=1, directorio_planes="planes")
         
-        if not os.path.exists(CARPETA_SALIDA):
-            os.makedirs(CARPETA_SALIDA)
+        nombre_limpio = limpiar_nombre(cliente.nombre)
+        carpeta_cliente = os.path.join(CARPETA_PRINCIPAL, nombre_limpio)
+        os.makedirs(carpeta_cliente, exist_ok=True)
         
-        nombre_pdf = f"plan_{cliente.nombre.replace(' ', '_')}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.pdf"
-        ruta_pdf_completa = os.path.join(CARPETA_SALIDA, nombre_pdf)
+        nombre_pdf = f"plan_{datetime.now().strftime('%Y%m%d_%H%M%S')}.pdf"
+        ruta_pdf_completa = os.path.join(carpeta_cliente, nombre_pdf)
         generador = GeneradorPDFProfesional(ruta_pdf_completa)
         ruta_pdf = generador.generar(cliente, plan)
         
