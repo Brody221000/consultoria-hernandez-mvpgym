@@ -470,17 +470,11 @@ class GeneradorPDFProfesional:
                     y -= 10 
 
             # --- AGREGAR RECOMENDACIONES ---
-            if y < 150: 
-                c.showPage()
-                self._dibujar_logo(c)
-                self._dibujar_header(c, cliente)
-                y = self.height - 185
-            
+            # Todo se imprime en la primera página, sin saltos de página
             y -= 10
             c.setStrokeColor(colors.lightgrey)
             c.line(50, y, self.width-50, y)
             y -= 20
-            
             self._dibujar_recomendaciones(c, y)
 
             # --- DISCLAIMER LEGAL ---
@@ -4538,12 +4532,12 @@ class GymApp(ctk.CTk):
         )
         self.textbox_log.pack(padx=40, pady=(5, 10), fill="x")
         
-        # Boton abrir PDF
+        # Botón abrir carpeta de planes
         self.btn_abrir_pdf = ctk.CTkButton(
-            self.frame_principal, 
-            text="Abrir Ultimo PDF", 
-            state="disabled", 
-            command=self._abrir_pdf,
+            self.frame_principal,
+            text="📂 Abrir carpeta de planes",
+            state="disabled",
+            command=self.abrir_carpeta_planes,
             fg_color=self.COLOR_FRAME,
             hover_color="#3A3A3A",
             border_color=self.COLOR_BORDE,
@@ -4717,12 +4711,12 @@ class GymApp(ctk.CTk):
         finally:
             self.after(0, lambda: self.btn_procesar.configure(state="normal", text="GENERAR PLAN & PDF"))
 
-    def _abrir_pdf(self):
-        """Abre el ultimo PDF generado."""
-        if self.ultimo_pdf and os.path.exists(self.ultimo_pdf):
-            os.startfile(self.ultimo_pdf)
-        else:
-            messagebox.showwarning("Aviso", "No hay PDF disponible para abrir.")
+    def abrir_carpeta_planes(self):
+        """Abre la carpeta donde se guardan todos los planes PDF."""
+        try:
+            os.startfile(CARPETA_PRINCIPAL)
+        except Exception as e:
+            messagebox.showerror("Error", f"No se pudo abrir la carpeta de planes.\n{e}")
 
     def enviar_por_whatsapp(self):
         """Abre WhatsApp Web con mensaje predefinido para el cliente."""
